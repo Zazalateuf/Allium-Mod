@@ -49,11 +49,9 @@ bool TextBrushDrawer::init() {
 // Geode v6 switched from std::filesystem to asp::fs (UTF-8 strings). The font path is therefore kept as a UTF-8
 // std::string, and read with the standard library using an explicit UTF-8 -> std::filesystem::path conversion.
 static std::string getFontPathSetting() {
-    // `FileSettingV3::getValue()` returns a path object whose `.string()` is UTF-8 in Geode v6
-    if (auto setting = Mod::get()->getSettingV3<FileSettingV3>("font-path")) {
-        return std::string(setting->getValue().string());
-    }
-    return std::string();
+    // Geode v6: getSettingV3 n'existe plus. Un setting de type "file" se lit avec getSettingValue<asp::fs::Path>,
+    // et Path::string() est en UTF-8
+    return std::string(Mod::get()->getSettingValue<asp::fs::Path>("font-path").string());
 }
 
 static bool readFileBytes(std::string const& utf8Path, std::vector<char>& out) {
@@ -86,7 +84,7 @@ void TextBrushDrawer::initFontData() {
 
         if (!loaded) {
             // Geode v6 uses a single search path for mod resources, so the file utils can find it too
-            auto resolved = CCFileUtils::get()->fullPathForFilename(("Nunito-Regular.ttf"_spr).c_str(), true);
+            auto resolved = CCFileUtils::get()->fullPathForFilename("Nunito-Regular.ttf"_spr, true);
             if (resolved && resolved[0] != '\0') {
                 loaded = readFileBytes(resolved, binaryData);
             }
