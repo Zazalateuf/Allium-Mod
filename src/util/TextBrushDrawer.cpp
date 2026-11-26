@@ -84,8 +84,9 @@ void TextBrushDrawer::initFontData() {
 
         if (!loaded) {
             // Geode v6 uses a single search path for mod resources, so the file utils can find it too
-            auto resolved = CCFileUtils::get()->fullPathForFilename("Nunito-Regular.ttf"_spr, true);
-            if (resolved && resolved[0] != '\0') {
+            // Geode v6: fullPathForFilename renvoie un std::string (plus un const char*)
+            std::string resolved = CCFileUtils::get()->fullPathForFilename("Nunito-Regular.ttf"_spr, true);
+            if (!resolved.empty()) {
                 loaded = readFileBytes(resolved, binaryData);
             }
         }
