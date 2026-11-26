@@ -6,6 +6,20 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag à publier (ex: v1.1.0). Vide = build seulement."
+        required: false
+        type: string
+      index_mode:
+        description: "Action sur l'index Geode"
+        required: false
+        default: update
+        type: choice
+        options:
+          - update
+          - create
+          - none
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -13,6 +27,9 @@ concurrency:
 
 permissions:
   contents: write
+
+env:
+  MOD_ID: alk.allium
 
 jobs:
   build:
@@ -47,13 +64,9 @@ jobs:
       - name: Build the mod
         uses: geode-sdk/build-geode-mod@main
         with:
-          # SDK 6.0.0, celui déclaré dans mod.json
           sdk: given
-          # Fusion des builds des autres jobs de la matrice
           combine: true
-          # Win64 / macOS sur leurs runners natifs, cible explicite pour iOS et Android
           target: ${{ matrix.config.target }}
-          # Garde le cache CPM (poly2tri + Boost::geometry)
           use-cpm-cache: true
           build-config: Release
 
@@ -69,25 +82,104 @@ jobs:
       - name: Upload .geode artifact
         uses: actions/upload-artifact@v7
         with:
-          name: alk.allium-geode
+          name: ${{ env.MOD_ID }}-geode
           path: ${{ steps.build.outputs.build-output }}
 
   release:
-    name: Attach .geode to release
+    name: Create GitHub release
     runs-on: ubuntu-latest
     needs: [package]
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.tag != ''
+    outputs:
+      geode_url: ${{ steps.publish.outputs.url }}
 
     steps:
+      - name: Resolve tag
+        id: tag
+        run: echo "name=${{ inputs.tag || github.ref_name }}" >> "$GITHUB_OUTPUT"
+
       - name: Download packaged build
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
-          name: alk.allium-geode
+          name: ${{ env.MOD_ID }}-geode
           path: .
 
-      - name: Create / update GitHub release
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            **/*.geode
-          generate_release_notes: true
+      - name: Create release and expose asset URL
+        id: publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.tag.outputs.name }}
+        run: |
+          set -euo pipefail
+
+          FILE="$(find . -name '*.geode' -print -quit)"
+          if [ -z "$FILE" ]; then
+            echo "::error::No .geode file found in the downloaded artifact." >&2
+            exit 1
+          fi
+          FILE="$(basename "$FILE")"
+          echo "Package: $FILE"
+
+          # The Geode index checksums releases: never overwrite an existing one.
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::Release $TAG already exists. Bump the version in mod.json and push a new tag." >&2
+            exit 1
+          fi
+
+          gh release create "$TAG" "$FILE" --title "$TAG" --generate-notes
+
+          URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${FILE}"
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+          echo "Asset URL: $URL"
+
+  publish-index:
+    name: Publish to Geode index
+    runs-on: macos-latest
+    timeout-minutes: 15
+    needs: [release]
+    if: needs.release.outputs.geode_url != ''
+
+    steps:
+      - name: Install Geode CLI
+        run: brew install geode-sdk/geode/geode-cli
+
+      - name: Log in to the index
+        env:
+          GEODE_INDEX_TOKEN: ${{ secrets.GEODE_INDEX_TOKEN }}
+          GEODE_GITHUB_PAT: ${{ secrets.GEODE_GITHUB_PAT }}
+        run: |
+          set -euo pipefail
+          if [ -n "${GEODE_INDEX_TOKEN:-}" ]; then
+            echo "Authenticating with a Geode index token"
+            geode index login --token "$GEODE_INDEX_TOKEN"
+          elif [ -n "${GEODE_GITHUB_PAT:-}" ]; then
+            echo "Authenticating with a GitHub PAT"
+            geode index login --github-token "$GEODE_GITHUB_PAT"
+          else
+            echo "::error::Set the GEODE_INDEX_TOKEN or GEODE_GITHUB_PAT repository secret." >&2
+            exit 1
+          fi
+
+      - name: Publish / update the mod
+        env:
+          GEODE_URL: ${{ needs.release.outputs.geode_url }}
+        run: |
+          set -euo pipefail
+          MODE="${{ inputs.index_mode || 'update' }}"
+          echo "Mode: $MODE"
+          echo "Asset: $GEODE_URL"
+          case "$MODE" in
+            none)
+              echo "Publication to the index skipped (index_mode=none)."
+              ;;
+            create)
+              geode index mods create "$GEODE_URL"
+              ;;
+            update)
+              geode index mods update "$GEODE_URL"
+              ;;
+            *)
+              echo "::error::Unknown index_mode: $MODE" >&2
+              exit 1
+              ;;
+          esac
