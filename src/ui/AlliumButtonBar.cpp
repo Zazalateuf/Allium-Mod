@@ -133,11 +133,13 @@ bool AlliumButtonBar::init(EditorUI* editorUI) {
         }
     );
 
-    // EditorTab API v3: the tab content is an EditorTab node, buttons are added as items
-    auto tabNode = alpha::editor_tabs::EditorTab::create();
-    for (auto const& button : m_buttons) {
-        tabNode->addItem(static_cast<CCMenuItemSpriteExtra*>(button.data()));
-    }
+    // EditorTab API v3: le contenu de l'onglet est un EditorTab construit directement avec la liste des boutons.
+    // IMPORTANT : EditorTab::create() sans argument crée un onglet "itemless" qui IGNORE les items ajoutés
+    // avec addItem() (onglet vide). Il faut donc passer les boutons à create().
+    auto tabNode = alpha::editor_tabs::EditorTab::create(
+        std::span<geode::Ref<cocos2d::CCNode>>{m_buttons}
+    );
+    if (!tabNode) return false;
     tabNode->setID("allium-tab-bar"_spr);
     m_tabNode = tabNode;
 
