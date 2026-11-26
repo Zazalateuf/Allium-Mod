@@ -40,7 +40,10 @@ struct EditorUIHook : Modify<EditorUIHook, EditorUI> {
         m_fields->m_buttonBar = AlliumButtonBar::create(this);
         if (!m_fields->m_buttonBar) return true;
 
-        auto tabNode = m_fields->m_buttonBar->getTabNode();
+        // getTabNode() renvoie un CCNode*, mais createTab() attend un EditorTab*
+        // (le noeud a bien été créé via EditorTab::create() dans AlliumButtonBar::init)
+        auto tabNode = static_cast<alpha::editor_tabs::EditorTab*>(m_fields->m_buttonBar->getTabNode());
+        if (!tabNode) return true;
 
         auto icon = CCSprite::createWithSpriteFrameName("EditorIcon.png"_spr);
         icon->setScale(0.2f);
@@ -77,8 +80,8 @@ struct EditorUIHook : Modify<EditorUIHook, EditorUI> {
         auto glPoint = CCDirector::get()->convertToGL(
             m_fields->m_outsideDeadzone ? touch->getLocationInView() : touch->getStartLocationInView()
         );
-		return objectLayer->convertToNodeSpace(this->convertToWorldSpace(glPoint));
-	}
+        return objectLayer->convertToNodeSpace(this->convertToWorldSpace(glPoint));
+    }
 
     $override
     bool ccTouchBegan(CCTouch* touch, CCEvent* event) {
@@ -119,8 +122,8 @@ struct EditorUIHook : Modify<EditorUIHook, EditorUI> {
         }
         return EditorUI::ccTouchEnded(touch, event);
     }
-  
-  $override
+
+    $override
     void updateZoom(float zoom) {
         EditorUI::updateZoom(zoom);
         if (!m_fields->m_buttonBar) return;
